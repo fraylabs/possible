@@ -39,7 +39,7 @@ The script verifies SHA256 and installs to `~/.local/bin` without sudo. Use
 pin a release, for example:
 
 ```sh
-curl -fsSL https://possible.sh/install.sh | POSSIBLE_VERSION=0.6.2 POSSIBLE_INSTALL_DIR="$HOME/bin" sh
+curl -fsSL https://possible.sh/install.sh | POSSIBLE_VERSION=0.7.0 POSSIBLE_INSTALL_DIR="$HOME/bin" sh
 possible --version
 ```
 
@@ -47,6 +47,7 @@ possible --version
 possible search "make a launch video"
 possible fetch <outcome-id>            # the recipe, or the prompt if none
 possible fetch <outcome-id> --prompt   # the exact prompt only
+possible fetch <recipe-id>             # a paid recipe: its preview, or its files with a key
 possible create my-outcome --product owner/product
 possible validate
 possible publish owner/repository
@@ -106,7 +107,7 @@ npm run check
 
 Local backend development uses `npx convex dev`. Publishing remains account-free and source-owned; a reader may sign in with GitHub only when they want to like or save an Outcome.
 
-CLI 0.6.2 is available as [standalone GitHub release binaries](https://github.com/fraylabs/possible/releases/tag/v0.6.2). The npm registry version 0.3.1 is legacy and remains unchanged. See [release packaging](scripts/sea/README.md) for the automated build and tap update path.
+CLI 0.7.0 is available as [standalone GitHub release binaries](https://github.com/fraylabs/possible/releases/tag/v0.7.0). The binary, installed by the install script or Homebrew, is the supported install. The npm package `@fraylabs/possible` stops at 0.3.1, which is old and has no paid recipe support; do not install it. See [release packaging](scripts/sea/README.md) for the automated build and tap update path.
 
 ### Page-view counts
 

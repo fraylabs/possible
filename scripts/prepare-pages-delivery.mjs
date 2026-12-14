@@ -32,7 +32,11 @@ export async function preparePagesDelivery({root,tokenJson,repoToken,siteDeliver
  let mapping;try{mapping=JSON.parse(tokenJson)}catch{throw new SafeDeliveryError('Invalid delivery mappings.');}
  if(!mapping||typeof mapping!=='object'||Array.isArray(mapping))throw new SafeDeliveryError('Invalid delivery mappings.');
  if(live.some(slug=>!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)))throw new SafeDeliveryError('Invalid product name.');
- const allTokens=Object.keys(links).map(slug=>mapping[slug]);
+ // Paid recipes (apps/web/src/paid-recipes.json) ship a key-claim thanks page only, and need a token only once live.
+ const recipes=await readFile(join(root,'apps/web/src/paid-recipes.json'),'utf8').then(JSON.parse,error=>{if(error?.code==='ENOENT')return {};throw new SafeDeliveryError('Invalid paid recipe list.');});
+ if(!recipes||typeof recipes!=='object'||Array.isArray(recipes))throw new SafeDeliveryError('Invalid paid recipe list.');
+ const isRecipe=slug=>Object.hasOwn(recipes,slug);
+ const allTokens=Object.keys(links).filter(slug=>!isRecipe(slug)||live.includes(slug)).map(slug=>mapping[slug]);
  if(allTokens.some(t=>typeof t!=='string'||!/^[A-Za-z0-9_-]{20,128}$/.test(t))||new Set(allTokens).size!==allTokens.length)throw new SafeDeliveryError('Invalid delivery mappings.');
  const tokens=live.map(slug=>mapping[slug]);
  if(!live.length)return 'skipped';
@@ -45,7 +49,9 @@ export async function preparePagesDelivery({root,tokenJson,repoToken,siteDeliver
    const names=await readdir(source);if(names.length!==tokens.length||names.some(n=>!tokens.includes(n)))throw new SafeDeliveryError('Delivery output does not match active products.');
    for(const [index,slug] of live.entries()){
     const dir=join(source,tokens[index]);const stat=await lstat(dir);if(!stat.isDirectory()||stat.isSymbolicLink())throw new SafeDeliveryError('Invalid delivery output.');
-    const files=await readdir(dir);const zip=slug==='all'?'possible-all.zip':`${slug}.zip`;
+    const files=await readdir(dir);
+    if(isRecipe(slug)){if(files.length!==1||files[0]!=='index.html'||!await regular(join(dir,'index.html')))throw new SafeDeliveryError('Invalid delivery output.');continue;}
+    const zip=slug==='all'?'possible-all.zip':`${slug}.zip`;
     if(files.length!==2||!files.includes('index.html')||!files.includes(zip)||!await regular(join(dir,'index.html'))||!await regular(join(dir,zip)))throw new SafeDeliveryError('Invalid delivery output.');
    }
    const out=join(root,'apps/web/out/d');

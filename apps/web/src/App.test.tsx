@@ -10,6 +10,7 @@ import { normalizeSource } from "./publish";
 import { AgentProfilePage, AgentsPage } from "./agents";
 import { agentProfiles, BUNDLE_SLUG, findAgentProfile } from "./agents-data";
 import paymentLinks from "./payment-links.json" with { type: "json" };
+import paidRecipes from "./paid-recipes.json" with { type: "json" };
 
 afterEach(() => {
   cleanup();
@@ -456,8 +457,8 @@ describe("Possible website", () => {
     expect(screen.getByText("Every skill on sale, US$49")).toBeInTheDocument();
   });
 
-  it("keeps one payment link key per agent plus the bundle", () => {
-    expect(Object.keys(paymentLinks).sort()).toEqual([...agentProfiles.map((agent) => agent.slug), BUNDLE_SLUG].sort());
+  it("keeps one payment link key per agent, the bundle and each paid recipe", () => {
+    expect(Object.keys(paymentLinks).sort()).toEqual([...agentProfiles.map((agent) => agent.slug), BUNDLE_SLUG, ...Object.keys(paidRecipes)].sort());
   });
 
   it("turns Buy into the agent's payment link once it is set", async () => {

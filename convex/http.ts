@@ -3,6 +3,7 @@ import type { Id } from "./_generated/dataModel";
 import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { auth } from "./auth";
+import { CHECK_TTL_MS, checkSession, RECIPE_ID, RECIPE_KEY, randomToken, SESSION_ID, sha256Hex, TICKET_TTL_MS } from "./recipeAccess";
 
 const http = httpRouter();
 auth.addHttpRoutes(http);
@@ -140,6 +141,118 @@ http.route({
     } catch (error) {
       return json({ error: error instanceof Error ? error.message : String(error) }, 400);
     }
+  }),
+});
+
+// Paid recipes: the thanks page claims a key for a paid Checkout Session; `possible fetch` previews,
+// unlocks and downloads. Stripe is read with a restricted read-only key (env STRIPE_RESTRICTED_KEY).
+const claimCors = {
+  "access-control-allow-origin": "https://possible.sh",
+  "access-control-allow-headers": "content-type",
+  "access-control-allow-methods": "POST,OPTIONS",
+  "cache-control": "no-store",
+  "vary": "Origin",
+};
+const claimJson = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { ...claimCors, "content-type": "application/json" } });
+const refusal: Record<string, [number, string]> = {
+  not_found: [404, "That checkout session was not found"],
+  unpaid: [402, "That checkout session is not paid"],
+  refunded: [403, "That payment was refunded"],
+  no_link: [403, "That payment is not for a recipe on sale"],
+  unavailable: [503, "Payment check is unavailable; try again shortly"],
+};
+// Convex passes the client address in x-forwarded-for; only its hash is stored, for the claim limit.
+// The last entry is the one the platform appended; earlier entries can be set by the caller.
+function clientAddress(request: Request) {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return forwarded || request.headers.get("x-real-ip")?.trim() || "";
+}
+function bearerKey(request: Request) {
+  const match = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "");
+  return match && RECIPE_KEY.test(match[1]!) ? match[1]! : null;
+}
+
+http.route({ path: "/api/keys/claim", method: "OPTIONS", handler: httpAction(async () => new Response(null, { status: 204, headers: claimCors })) });
+http.route({
+  path: "/api/keys/claim",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const text = await readBoundedText(request);
+    if (text === tooLarge) return claimJson({ error: "Request is too large" }, 413);
+    let sessionId: unknown;
+    try { sessionId = JSON.parse(text ?? "").sessionId; } catch { /* handled below */ }
+    if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return claimJson({ error: "A checkout session id is required" }, 400);
+    const address = clientAddress(request);
+    const buckets = [{ bucket: `session:${sessionId}`, limit: 5 }, ...(address ? [{ bucket: `ip:${await sha256Hex(`possible-claim:${address}`)}`, limit: 10 }] : [])];
+    if (!await ctx.runMutation(internal.paidRecipes.takeClaim, { buckets })) return claimJson({ error: "Too many claims; try again in an hour" }, 429);
+    const stripeKey = process.env.STRIPE_RESTRICTED_KEY;
+    if (!stripeKey) return claimJson({ error: "Recipe keys are not available yet" }, 503);
+    const checked = await checkSession(sessionId, stripeKey);
+    if (!checked.ok) { const [status, error] = refusal[checked.reason]!; return claimJson({ error }, status); }
+    const recipe = await ctx.runQuery(internal.paidRecipes.recipeByLink, { paymentLinkUrl: checked.paymentLinkUrl });
+    if (!recipe) return claimJson({ error: refusal.no_link![1] }, 403);
+    const key = randomToken("psk_");
+    await ctx.runMutation(internal.paidRecipes.storeKey, { keyHash: await sha256Hex(key), recipeId: recipe.recipeId, sessionId });
+    return claimJson({ key, recipeId: recipe.recipeId, command: `possible fetch ${recipe.recipeId} --key ${key}` });
+  }),
+});
+
+// `possible unlock <key>` asks which recipe a key opens, so it can be saved under that id.
+http.route({
+  path: "/api/keys/recipe",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const key = bearerKey(request);
+    const row = key ? await ctx.runQuery(internal.paidRecipes.keyByHash, { keyHash: await sha256Hex(key) }) : null;
+    if (!row) return json({ error: "That key is not valid" }, 401);
+    if (row.access === "revoked") return json({ error: refusal.refunded![1] }, 403);
+    return json({ recipeId: row.recipeId });
+  }),
+});
+
+http.route({
+  pathPrefix: "/api/recipes/",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const url = new URL(request.url);
+    const parts = url.pathname.slice("/api/recipes/".length).split("/");
+    // A download ticket: valid for ten minutes. It streams the zip itself, so no lasting storage URL
+    // is handed out (Convex storage URLs do not expire); uploads are capped to fit one response.
+    if (parts.length === 2 && parts[0] === "files") {
+      const storageId = /^[A-Za-z0-9_-]{43}$/.test(parts[1]!) ? await ctx.runQuery(internal.paidRecipes.ticket, { ticketHash: await sha256Hex(parts[1]!) }) : null;
+      const blob = storageId ? await ctx.storage.get(storageId) : null;
+      if (!blob) return json({ error: "That download link has expired; run possible fetch again" }, 410);
+      return new Response(blob, { status: 200, headers: { "content-type": "application/zip", "cache-control": "no-store" } });
+    }
+    const recipeId = parts[0] ?? "";
+    if (!RECIPE_ID.test(recipeId) || parts.length > 2 || (parts.length === 2 && parts[1] !== "download")) return json({ error: "Not found" }, 404);
+    const recipe = await ctx.runQuery(internal.paidRecipes.recipe, { recipeId });
+    if (!recipe) return json({ error: "No paid recipe has that id" }, 404);
+    const onSale = recipe.paymentLinkUrl !== "";
+    if (parts.length === 1) {
+      return json({ recipe: { id: recipe.recipeId, kind: recipe.kind, manifest: recipe.manifest, guideSummary: recipe.guideSummary, onSale, link: onSale ? recipe.paymentLinkUrl : null } });
+    }
+    if (!onSale) return json({ error: "Not on sale yet", code: "not_on_sale" }, 403);
+    const key = bearerKey(request);
+    const row = key ? await ctx.runQuery(internal.paidRecipes.keyByHash, { keyHash: await sha256Hex(key) }) : null;
+    if (!row || row.recipeId !== recipeId) return json({ error: "That key is not valid for this recipe", code: "bad_key" }, 401);
+    if (row.access === "revoked") return json({ error: refusal.refunded![1], code: "refunded" }, 403);
+    if (Date.now() - row.checkedAt >= CHECK_TTL_MS) {
+      const stripeKey = process.env.STRIPE_RESTRICTED_KEY;
+      if (!stripeKey) return json({ error: refusal.unavailable![1], code: "unavailable" }, 503);
+      const checked = await checkSession(row.sessionId, stripeKey);
+      if (!checked.ok && checked.reason === "unavailable") return json({ error: refusal.unavailable![1], code: "unavailable" }, 503);
+      // The link was matched at claim time. Here only payment state matters; a refund is final.
+      if (!checked.ok) {
+        if (checked.reason === "refunded") await ctx.runMutation(internal.paidRecipes.markChecked, { keyId: row._id, access: "revoked" });
+        return json({ error: refusal[checked.reason]![1], code: checked.reason === "refunded" ? "refunded" : "unpaid" }, 403);
+      }
+      await ctx.runMutation(internal.paidRecipes.markChecked, { keyId: row._id, access: "paid" });
+    }
+    const ticket = randomToken();
+    const expiresAt = Date.now() + TICKET_TTL_MS;
+    await ctx.runMutation(internal.paidRecipes.createTicket, { ticketHash: await sha256Hex(ticket), storageId: recipe.zipStorageId, expiresAt });
+    return json({ url: `${url.origin}/api/recipes/files/${ticket}`, sha256: recipe.zipSha256, bytes: recipe.zipBytes, expiresAt });
   }),
 });
 

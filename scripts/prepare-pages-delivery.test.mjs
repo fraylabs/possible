@@ -71,6 +71,23 @@ test('malformed output and invalid product slugs fail and private checkouts are 
  await assert.rejects(preparePagesDelivery({...base,tokenJson:JSON.stringify({'../bad':one})}),/Invalid product name/);
 });
 
+test('paid recipes need a token only once live and ship only a key-claim page',async t=>{
+ const root=await fixture(t,{demo:'https://example.test','demo-series':''});
+ await writeFile(join(root,'apps/web/src/paid-recipes.json'),JSON.stringify({'demo-series':{kind:'series'}}));
+ const tokenJson=JSON.stringify({demo:one});
+ assert.equal(await preparePagesDelivery({...options(root,stub([[one,'demo']])),tokenJson}),'built');
+ await rm(join(root,'apps/web/out/d'),{recursive:true,force:true});
+ await writeFile(join(root,'apps/web/src/payment-links.json'),JSON.stringify({demo:'https://example.test','demo-series':'https://example.test/series'}));
+ await assert.rejects(preparePagesDelivery({...options(root,stub([[one,'demo']])),tokenJson}),/Invalid delivery mappings/);
+ const withRecipe=JSON.stringify({demo:one,'demo-series':three});
+ const claimPage=async folder=>{await stub([[one,'demo']])(folder);const dir=join(folder,'dist/delivery/d',three);await mkdir(dir,{recursive:true});await writeFile(join(dir,'index.html'),'synthetic claim page');};
+ assert.equal(await preparePagesDelivery({...options(root,claimPage),tokenJson:withRecipe}),'built');
+ assert.deepEqual(await readdir(join(root,'apps/web/out/d',three)),['index.html']);
+ await rm(join(root,'apps/web/out/d'),{recursive:true,force:true});
+ const withZip=async folder=>{await claimPage(folder);await writeFile(join(folder,'dist/delivery/d',three,'demo-series.zip'),'zip');};
+ await assert.rejects(preparePagesDelivery({...options(root,withZip),tokenJson:withRecipe}),/Invalid delivery output/);
+});
+
 test('rejects a symlinked delivery root',async t=>{const root=await fixture(t,{demo:'https://example.test'});const build=async folder=>{await mkdir(join(folder,'dist/delivery'),{recursive:true});await symlink(root,join(folder,'dist/delivery/d'));};await assert.rejects(preparePagesDelivery(options(root,build)),/Invalid delivery output/);});
 
 test('rejects symlinked delivery ancestors',async t=>{const root=await fixture(t,{demo:'https://example.test'});for(const segment of ['dist','delivery']){const build=async folder=>{if(segment==='dist')await symlink(root,join(folder,'dist'));else{await mkdir(join(folder,'dist'),{recursive:true});await symlink(root,join(folder,'dist/delivery'));}};await assert.rejects(preparePagesDelivery(options(root,build)),/Invalid delivery output/);}});

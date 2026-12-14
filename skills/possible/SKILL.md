@@ -23,7 +23,7 @@ possible --version
 ```
 
 No Node or npm is required. The script verifies SHA256 and uses `~/.local/bin`
-without sudo. Set `POSSIBLE_VERSION=0.6.2` to pin this release, or
+without sudo. Set `POSSIBLE_VERSION=0.7.0` to pin this release, or
 `POSSIBLE_INSTALL_DIR` for another writable directory. npm 0.3.1 is legacy.
 
 ## Discover before writing

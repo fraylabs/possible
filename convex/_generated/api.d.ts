@@ -11,7 +11,9 @@
 import type * as auth from "../auth.js";
 import type * as http from "../http.js";
 import type * as outcomes from "../outcomes.js";
+import type * as paidRecipes from "../paidRecipes.js";
 import type * as reactions from "../reactions.js";
+import type * as recipeAccess from "../recipeAccess.js";
 import type * as registry from "../registry.js";
 import type * as sourceDiagnostics from "../sourceDiagnostics.js";
 import type * as sourceRegistration from "../sourceRegistration.js";
@@ -29,7 +31,9 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   http: typeof http;
   outcomes: typeof outcomes;
+  paidRecipes: typeof paidRecipes;
   reactions: typeof reactions;
+  recipeAccess: typeof recipeAccess;
   registry: typeof registry;
   sourceDiagnostics: typeof sourceDiagnostics;
   sourceRegistration: typeof sourceRegistration;

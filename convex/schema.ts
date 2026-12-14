@@ -84,4 +84,36 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_user_outcome", ["userId", "outcomeId"]),
+  // Paid recipes delivered by `possible fetch <id>`. paymentLinkUrl mirrors the recipe's entry in
+  // apps/web/src/payment-links.json; an empty link means not on sale, and claims and downloads refuse it.
+  paidRecipes: defineTable({
+    recipeId: v.string(),
+    kind: v.literal("series"),
+    paymentLinkUrl: v.string(),
+    manifest: v.string(),
+    guideSummary: v.string(),
+    zipStorageId: v.id("_storage"),
+    zipSha256: v.string(),
+    zipBytes: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_recipe", ["recipeId"])
+    .index("by_link", ["paymentLinkUrl"]),
+  // One key per paid Checkout Session. Only the key's sha256 is stored; claiming again replaces it.
+  recipeKeys: defineTable({
+    keyHash: v.string(),
+    recipeId: v.string(),
+    sessionId: v.string(),
+    createdAt: v.number(),
+    checkedAt: v.number(),
+    access: v.union(v.literal("paid"), v.literal("revoked")),
+  })
+    .index("by_hash", ["keyHash"])
+    .index("by_session", ["sessionId"]),
+  keyClaimLimits: defineTable({ bucket: v.string(), windowStart: v.number(), count: v.number() })
+    .index("by_bucket", ["bucket"])
+    .index("by_window", ["windowStart"]),
+  recipeDownloadTickets: defineTable({ ticketHash: v.string(), storageId: v.id("_storage"), expiresAt: v.number() })
+    .index("by_ticket", ["ticketHash"])
+    .index("by_expiry", ["expiresAt"]),
 });

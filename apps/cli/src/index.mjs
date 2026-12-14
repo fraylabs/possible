@@ -7,6 +7,7 @@ import { runBookmarkCommand } from "./bookmarks.mjs";
 import { fetchOutcome, formatSearchResults, searchOutcomes } from "./directory.mjs";
 import { addOutcomeSource, createOutcome, publishOutcomeSource, useOutcome, validateOutcomes } from "./outcome-commands.mjs";
 import { hasRecipe, recipeText, sourceRecipeOutcome } from "./recipe-text.mjs";
+import { EXIT, fetchPaidRecipe, isPaidRecipeId, PaidRecipeExit, parsePaidFlags, unlockKey } from "./paid-recipes.mjs";
 
 const HELP = `Possible CLI
 
@@ -17,6 +18,8 @@ Usage:
   possible publish [owner/repository | https://publisher.example]
   possible search <ordinary-language query>
   possible fetch <outcome-id> [--prompt | --json]
+  possible fetch <recipe-id> [--key <key>] [--out <directory>]
+  possible unlock <key>
   possible add <owner/repository | https://publisher.example>
   possible use <source>@<slug> [--prompt | --json]
   possible capture <claude-code|codex> <session.jsonl> --out <private-draft>
@@ -30,7 +33,9 @@ Commands:
   validate  Validate every Outcome folder below a directory
   publish   Validate and submit one public publisher source; no account required
   search    Find relevant Outcomes in the live public directory
-  fetch     Print the recipe (or the prompt if none); --prompt for prompt only
+  fetch     Print the recipe (or the prompt if none); --prompt for prompt only.
+            For a paid recipe, download its files with your key, or print its preview
+  unlock    Save a paid recipe key in ~/.possible/keys.json
   add       Discover a public source and save it to .possible/sources.json
   use       Print a source recipe (or prompt if none); --prompt for prompt only
   capture   Draft locally; creator-attested review before export (not authenticated)
@@ -40,6 +45,12 @@ Output:
   fetch and use print the recipe text kit when the Outcome has one: its models,
   agent, skills, references, tools, ordered steps and the exact published
   prompt. --prompt prints only the exact prompt. --json prints the full record.
+
+Paid recipes:
+  fetch takes the key from --key, then POSSIBLE_KEY, then ~/.possible/keys.json,
+  and writes the files to --out (default ./possible-<recipe-id>/), never over an
+  existing folder. Exit codes: 0 fetched, 3 preview only (no key, or not on
+  sale), 4 key not valid, 5 payment refunded or unpaid, 1 any other error.
 `;
 
 // The recipe is the default when one was published; otherwise the prompt.
@@ -70,6 +81,33 @@ if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;
+  }
+} else if (args[0] === "unlock" && args.length === 2) {
+  try { process.stdout.write(await unlockKey(args[1])); }
+  catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = error instanceof PaidRecipeExit ? error.code : EXIT.failed;
+  }
+} else if (args[0] === "fetch" && args.length >= 2 && isPaidRecipeId(args[1]) && (parsePaidFlags(args.slice(2)) || ((args.length === 2 || args.length === 3) && outputMode(args[2])))) {
+  // A paid recipe id. When no paid recipe has it, fall back to the free Outcome fetch unchanged.
+  const flags = parsePaidFlags(args.slice(2));
+  try {
+    const fetched = flags ? await fetchPaidRecipe(args[1], flags) : null;
+    if (fetched !== null) process.stdout.write(fetched);
+    else if (flags && args.length > 2) throw new Error(`No paid recipe has the id ${args[1]}`);
+    else {
+      const outcome = await fetchOutcome(args[1]);
+      process.stdout.write(formatOutcome(outputMode(args[2]), outcome, outcome));
+    }
+  } catch (error) {
+    if (error instanceof PaidRecipeExit) {
+      if (error.output) process.stdout.write(error.output);
+      if (error.message) process.stderr.write(`${error.message}\n`);
+      process.exitCode = error.code;
+    } else {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = EXIT.failed;
+    }
   }
 } else if (args[0] === "fetch" && (args.length === 2 || args.length === 3) && outputMode(args[2])) {
   try {
