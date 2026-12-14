@@ -36,7 +36,6 @@ async function recipeServer({ zip = makeZip(demoRecipeFiles), sha256, onSale = t
     if (url.pathname === "/api/keys/recipe") return keys[bearer] === "paid" ? send(200, { recipeId: ID }) : keys[bearer] ? send(403, { error: "That payment was refunded" }) : send(401, { error: "That key is not valid" });
     if (url.pathname === `/api/recipes/${ID}`) return send(200, { recipe: { id: ID, kind: "series", manifest: "# Demo series recipe\n\nRemotion licence note.", guideSummary: "Render one episode.", onSale, link: onSale ? "https://buy.stripe.com/test_demo" : null } });
     if (url.pathname === `/api/recipes/${ID}/download`) {
-      if (!onSale) return send(403, { error: "Not on sale yet", code: "not_on_sale" });
       if (keys[bearer] === "refunded") return send(403, { error: "That payment was refunded", code: "refunded" });
       if (keys[bearer] !== "paid") return send(401, { error: "That key is not valid for this recipe", code: "bad_key" });
       return send(200, { url: `http://127.0.0.1:${server.address().port}/api/recipes/files/ticket`, sha256: digest, bytes: zip.length, expiresAt: Date.now() + 600_000 });
@@ -126,11 +125,15 @@ test("a bad key prints the preview (exit 4); a refunded key is refused (exit 5)"
   assert.match(refunded.stderr, /refunded/);
 });
 
-test("a recipe that is not on sale prints the preview even with a key", async () => {
-  const { run } = await recipeServer({ onSale: false });
+test("a recipe taken off sale still fetches for a paid key; a bad key gets the preview", async () => {
+  const { run, home } = await recipeServer({ onSale: false });
   const result = await run(["fetch", ID, "--key", KEY_A]);
-  assert.equal(result.code, 3);
-  assert.match(result.stdout, /Not on sale yet\.\n$/);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /^Fetched demo-series into /);
+  assert.equal(await readFile(join(home, `possible-${ID}`, "MANIFEST.md"), "utf8"), demoRecipeFiles.find((file) => file.name === "MANIFEST.md").data);
+  const bad = await run(["fetch", ID, "--key", `psk_${"Z".repeat(43)}`, "--out", "bad"]);
+  assert.equal(bad.code, 4);
+  assert.match(bad.stdout, /Not on sale yet\.\n$/);
 });
 
 test("a download whose sha256 does not match writes nothing", async () => {
@@ -189,5 +192,6 @@ test("help lists the paid fetch, unlock and the exit codes", async () => {
   const { stdout } = await execute(process.execPath, [cli, "--help"], { env: { PATH: process.env.PATH, HOME: tmpdir(), POSSIBLE_TELEMETRY: "0", NO_COLOR: "1" } });
   assert.match(stdout, /possible fetch <recipe-id> \[--key <key>\] \[--out <directory>\]/);
   assert.match(stdout, /possible unlock <key>/);
-  assert.match(stdout, /0 fetched, 3 preview only/);
+  assert.match(stdout, /0 fetched, 3 preview only \(no key\), 4 key not valid/);
+  assert.match(stdout, /keeps working after the recipe goes off sale/);
 });

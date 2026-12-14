@@ -232,7 +232,7 @@ http.route({
     if (parts.length === 1) {
       return json({ recipe: { id: recipe.recipeId, kind: recipe.kind, manifest: recipe.manifest, guideSummary: recipe.guideSummary, onSale, link: onSale ? recipe.paymentLinkUrl : null } });
     }
-    if (!onSale) return json({ error: "Not on sale yet", code: "not_on_sale" }, 403);
+    // An empty link stops new sales and new claims only; a key already paid for keeps downloading.
     const key = bearerKey(request);
     const row = key ? await ctx.runQuery(internal.paidRecipes.keyByHash, { keyHash: await sha256Hex(key) }) : null;
     if (!row || row.recipeId !== recipeId) return json({ error: "That key is not valid for this recipe", code: "bad_key" }, 401);

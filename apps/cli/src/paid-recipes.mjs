@@ -81,7 +81,6 @@ export async function fetchPaidRecipe(id, flags = {}, { environment = process.en
   const download = await requestJson(apiUrl(`/api/recipes/${id}/download`, environment), { key, fetchImplementation });
   if (!download.ok) {
     const code = download.body?.code;
-    if (code === "not_on_sale") throw new PaidRecipeExit("", EXIT.preview, previewText({ ...recipe, onSale: false }));
     if (code === "bad_key") throw new PaidRecipeExit("That key is not valid for this recipe.", EXIT.badKey, previewText(recipe));
     if (code === "refunded" || code === "unpaid") throw new PaidRecipeExit(download.body.error || "That payment no longer unlocks this recipe.", EXIT.refunded, "");
     throw new Error(download.body?.error || `Possible returned HTTP ${download.status}`);

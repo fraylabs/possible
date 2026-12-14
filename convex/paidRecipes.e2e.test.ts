@@ -1,7 +1,8 @@
 // End to end: the real `possible` CLI, run as a child process, against the real Convex HTTP routes
 // (convex-test) behind a local HTTP bridge, with Stripe answered by test-mode fixtures. It prints a
-// transcript: preview without a key, the thanks-page claim, unlock, fetch, files on disk, and a
-// refunded payment refused once the one-hour check cache runs out.
+// transcript: preview without a key, the thanks-page claim, unlock, fetch, files on disk, the link
+// emptied (claims refused, the paid key still fetches), and a refunded payment refused once the
+// one-hour check cache runs out.
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -103,7 +104,7 @@ afterAll(async () => {
   await rm(work, { recursive: true, force: true });
 });
 
-it("previews, claims, unlocks, fetches, and refuses after a refund", { timeout: 60_000 }, async () => {
+it("previews, claims, unlocks, fetches, keeps access after the link is emptied, and refuses after a refund", { timeout: 60_000 }, async () => {
   // 1. No key: the free preview and the buy link, exit 3.
   const preview = await possible("fetch", RECIPE);
   expect(preview.code).toBe(3);
@@ -141,13 +142,37 @@ it("previews, claims, unlocks, fetches, and refuses after a refund", { timeout: 
   expect(again.code).toBe(1);
   expect(again.stderr).toContain("already exists");
 
-  // 6. The payment is refunded; within the hour the cached check still lets it through.
+  // 6. The link is emptied (taken off sale): no new sales or claims, but the buyer who paid keeps access,
+  //    even once the hourly Stripe check runs again.
+  const recipeRow = await test.run(async (ctx) => (await ctx.db.query("paidRecipes").collect())[0]!);
+  await test.action(internal.paidRecipes.recordUpload, {
+    recipeId: RECIPE, kind: "series", paymentLinkUrl: "", manifest: recipeRow.manifest, guideSummary: recipeRow.guideSummary,
+    storageId: recipeRow.zipStorageId, sha256: recipeRow.zipSha256,
+  });
+  transcript.push("[upload] link emptied: payment-links.json \"demo-series\": \"\" mirrored to Convex");
+  const offSalePreview = await possible("fetch", RECIPE, "--key", "psk_" + "Z".repeat(43), "--out", "bad-key");
+  expect(offSalePreview.code).toBe(4);
+  expect(offSalePreview.stdout).toContain("Not on sale yet.");
+  const offSaleClaim = await realFetch(`${base}/api/keys/claim`, {
+    method: "POST", headers: { "content-type": "application/json", origin: "https://possible.sh" }, body: JSON.stringify({ sessionId: SESSION }),
+  });
+  expect(offSaleClaim.status).toBe(403);
+  transcript.push(`[thanks page] POST /api/keys/claim {sessionId: ${SESSION}} after the link is emptied -> ${offSaleClaim.status}, ${(await offSaleClaim.json() as { error: string }).error}`);
+  const kept = await possible("fetch", RECIPE, "--out", "link-emptied");
+  expect(kept.code).toBe(0);
+  expect(await readFile(join(work, "link-emptied", "SERIES.md"), "utf8")).toBe("# Series\n\nA test town with two choices.\n");
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + CHECK_TTL_MS + 60_000 });
+  const keptAfterCheck = await possible("fetch", RECIPE, "--out", "link-emptied-rechecked");
+  expect(keptAfterCheck.code).toBe(0);
+
+  // 7. The payment is refunded; within the hour the cached check still lets it through.
   refunded = true;
   const cached = await possible("fetch", RECIPE, "--out", "cached");
   expect(cached.code).toBe(0);
 
-  // 7. Once the check is older than an hour, Stripe is asked again and the refund is refused.
-  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + CHECK_TTL_MS + 60_000 });
+  // 8. Once the check is older than an hour, Stripe is asked again and the refund is refused,
+  //    with the link still empty.
+  vi.setSystemTime(Date.now() + CHECK_TTL_MS + 60_000);
   const refused = await possible("fetch", RECIPE, "--out", "after-refund");
   expect(refused.code).toBe(5);
   expect(refused.stderr).toContain("refunded");

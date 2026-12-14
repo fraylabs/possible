@@ -231,17 +231,58 @@ describe("downloading a recipe", () => {
     expect(row.access).toBe("paid");
   });
 
-  it("refuses downloads once the link is emptied, and previews show the switch", async () => {
+  // Emptying a recipe's link stops new sales and new claims only; a buyer who paid keeps access.
+  async function emptyLink(test: Awaited<ReturnType<typeof setup>>["test"], storageId: Awaited<ReturnType<typeof setup>>["storageId"], sha256: string) {
+    await test.action(internal.paidRecipes.recordUpload, { recipeId: RECIPE, kind: "series", paymentLinkUrl: "", manifest: "# Demo series", guideSummary: "", storageId, sha256 });
+  }
+  const ageKeys = (test: Awaited<ReturnType<typeof setup>>["test"]) => test.run(async (ctx) => { for (const row of await ctx.db.query("recipeKeys").collect()) await ctx.db.patch(row._id, { checkedAt: Date.now() - CHECK_TTL_MS - 1 }); });
+
+  it("still downloads for a paid key after the link is emptied, and previews show the switch", async () => {
     const { test, key, storageId, sha256 } = await claimed();
     const preview = await (await test.fetch(`/api/recipes/${RECIPE}`)).json();
     expect(preview.recipe).toMatchObject({ id: RECIPE, kind: "series", onSale: true, link: LINK, guideSummary: "Make one episode." });
     expect(preview.recipe.manifest).toContain("Remotion");
-    await test.action(internal.paidRecipes.recordUpload, { recipeId: RECIPE, kind: "series", paymentLinkUrl: "", manifest: "# Demo series", guideSummary: "", storageId, sha256 });
+    await emptyLink(test, storageId, sha256);
+    expect((await (await test.fetch(`/api/recipes/${RECIPE}`)).json()).recipe).toMatchObject({ onSale: false, link: null });
+    const kept = await download(test, key);
+    expect(kept.status).toBe(200);
+    const body = await kept.json();
+    expect(body.sha256).toBe(sha256);
+    expect(await sha256Hex(await (await test.fetch(new URL(body.url).pathname)).arrayBuffer())).toBe(sha256);
+    // After the hour, Stripe is asked again and the paid, unrefunded session still passes.
+    await ageKeys(test);
+    const before = stripeCalls.length;
+    expect((await download(test, key)).status).toBe(200);
+    expect(stripeCalls).toHaveLength(before + 1);
+    expect((await test.fetch("/api/keys/recipe", { headers: { authorization: `Bearer ${key}` } })).status).toBe(200);
+    expect((await download(test)).status).toBe(401);
+    expect((await test.fetch("/api/recipes/unknown-recipe")).status).toBe(404);
+  });
+
+  it("refuses a claim once the link is emptied, without retiring the buyer's key", async () => {
+    const { test, key, storageId, sha256 } = await claimed();
+    await emptyLink(test, storageId, sha256);
+    sessions.cs_test_paid0002 = {};
+    for (const session of ["cs_test_paid0001", "cs_test_paid0002"]) {
+      const refused = await claim(test, session);
+      expect(refused.status).toBe(403);
+      expect((await refused.json()).error).toBe("That payment is not for a recipe on sale");
+    }
+    expect(await test.run((ctx) => ctx.db.query("recipeKeys").collect())).toHaveLength(1);
+    expect((await download(test, key)).status).toBe(200);
+  });
+
+  it("refuses a full refund after the link is emptied", async () => {
+    const { test, key, storageId, sha256 } = await claimed();
+    await emptyLink(test, storageId, sha256);
+    sessions.cs_test_paid0001 = { refunded: true };
+    await ageKeys(test);
     const refused = await download(test, key);
     expect(refused.status).toBe(403);
-    expect((await refused.json()).code).toBe("not_on_sale");
-    expect((await (await test.fetch(`/api/recipes/${RECIPE}`)).json()).recipe).toMatchObject({ onSale: false, link: null });
-    expect((await test.fetch("/api/recipes/unknown-recipe")).status).toBe(404);
+    expect((await refused.json()).code).toBe("refunded");
+    expect((await test.fetch("/api/keys/recipe", { headers: { authorization: `Bearer ${key}` } })).status).toBe(403);
+    sessions.cs_test_paid0001 = {};
+    expect((await download(test, key)).status).toBe(403);
   });
 
   it("names the recipe a key opens, for possible unlock", async () => {

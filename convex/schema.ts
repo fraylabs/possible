@@ -85,7 +85,7 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_user_outcome", ["userId", "outcomeId"]),
   // Paid recipes delivered by `possible fetch <id>`. paymentLinkUrl mirrors the recipe's entry in
-  // apps/web/src/payment-links.json; an empty link means not on sale, and claims and downloads refuse it.
+  // apps/web/src/payment-links.json; an empty link means not on sale: new claims refuse it, and keys already paid for keep downloading.
   paidRecipes: defineTable({
     recipeId: v.string(),
     kind: v.literal("series"),

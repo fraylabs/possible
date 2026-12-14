@@ -14,7 +14,7 @@
 - `possible fetch <recipe-id>` prints a paid recipe's free preview (its manifest and guide summary) and its buy link, or "Not on sale yet.", and exits 3.
 - With a key from the recipe's thanks page, `possible fetch <recipe-id> --key <key> [--out <directory>]` downloads the recipe zip, checks its sha256 and unpacks it into `./possible-<recipe-id>/`. It never overwrites a folder and refuses paths that escape it, symlinks and damaged zips.
 - `possible unlock <key>` saves the key in `~/.possible/keys.json` (mode 0600). The key is read from `--key`, then `POSSIBLE_KEY`, then that file.
-- Exit codes: 0 fetched, 3 preview, 4 key not valid, 5 payment refunded or unpaid, 1 any other error. A refunded payment stops working within an hour.
+- Exit codes: 0 fetched, 3 preview, 4 key not valid, 5 payment refunded or unpaid, 1 any other error. A refunded payment stops working within an hour. Taking a recipe off sale stops new purchases; keys already paid for keep working.
 - Fetching a free Outcome is unchanged. The standalone binary is the supported install; npm `@fraylabs/possible` 0.3.1 is old.
 
 ### CLI 0.6.2

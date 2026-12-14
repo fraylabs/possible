@@ -49,8 +49,9 @@ Output:
 Paid recipes:
   fetch takes the key from --key, then POSSIBLE_KEY, then ~/.possible/keys.json,
   and writes the files to --out (default ./possible-<recipe-id>/), never over an
-  existing folder. Exit codes: 0 fetched, 3 preview only (no key, or not on
-  sale), 4 key not valid, 5 payment refunded or unpaid, 1 any other error.
+  existing folder. A paid key keeps working after the recipe goes off sale.
+  Exit codes: 0 fetched, 3 preview only (no key), 4 key not valid, 5 payment
+  refunded or unpaid, 1 any other error.
 `;
 
 // The recipe is the default when one was published; otherwise the prompt.
