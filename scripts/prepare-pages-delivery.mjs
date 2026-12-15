@@ -1,12 +1,13 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {realpathSync} from 'node:fs';
 import {cp,lstat,mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 
 // Update this single pin when a reviewed possible-prompts release is ready.
-export const PROMPTS_COMMIT = '90c6aa85bc50301bb953ffda22e329e23bdb2a94';
+export const PROMPTS_COMMIT = '49eaac5d423ce9f7ef7feec9256ff967825a5f59';
 class SafeDeliveryError extends Error {}
 const exec=promisify(execFile);
 const quiet={encoding:'utf8',maxBuffer:1024*1024};
@@ -60,7 +61,11 @@ export async function preparePagesDelivery({root,tokenJson,repoToken,siteDeliver
   return 'built';
  }finally{await rm(folder,{recursive:true,force:true});}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+function ranDirectly(){
+ try{return realpathSync(fileURLToPath(import.meta.url))===realpathSync(process.argv[1]);}
+ catch{return false;}
+}
+if(ranDirectly()){
  const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
  try{const status=await preparePagesDelivery({root,tokenJson:process.env.POSSIBLE_DELIVERY_TOKENS_JSON,repoToken:process.env.POSSIBLE_PROMPTS_READ_TOKEN,siteDeliveryDir:process.env.POSSIBLE_DELIVERY_DIR});console.log(status==='sites'?'Paid delivery handled by Sites distribution.':status==='skipped'?'Paid delivery skipped: no active links.':'Paid delivery prepared.');}
  catch(error){console.error(error instanceof SafeDeliveryError?'Paid delivery preparation failed: '+error.message:'Paid delivery preparation failed. Check the build configuration and credentials.');process.exitCode=1;}
