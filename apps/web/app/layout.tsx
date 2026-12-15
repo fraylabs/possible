@@ -1,15 +1,29 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { DM_Mono, Manrope, Newsreader } from "next/font/google";
+import localFont from "next/font/local";
 import { siteDescription, siteUrl } from "./_metadata";
 import { possibleVersion } from "../src/public-content";
 import { BackendProvider } from "../src/backend-provider";
 import { PageVisits } from "../src/page-visits";
 import "../src/styles.css";
 
-const manrope = Manrope({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800"], variable: "--font-manrope" });
-const newsreader = Newsreader({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-newsreader" });
-const dmMono = DM_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-dm-mono" });
+const manrope = localFont({
+  src: "./fonts/manrope.ttf",
+  weight: "400 800",
+  variable: "--font-manrope",
+});
+const newsreader = localFont({
+  src: "./fonts/newsreader.ttf",
+  weight: "400 500",
+  variable: "--font-newsreader",
+});
+const dmMono = localFont({
+  src: [
+    { path: "./fonts/dm-mono-regular.ttf", weight: "400" },
+    { path: "./fonts/dm-mono-medium.ttf", weight: "500" },
+  ],
+  variable: "--font-dm-mono",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
